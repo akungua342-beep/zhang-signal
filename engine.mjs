@@ -18,10 +18,12 @@ function levels(h){const C=h.map(x=>x.c),r=[],d=3;for(let i=d;i<C.length-d;i++){
 // SL minimal 50 pips (500 poin); TP minimal 100/150/200 pips dan selalu minimal 2R/3R/4R dari SL
 function tg(en,d,sl){const slp=Math.max(SLMIN,Math.ceil(Math.abs(en-sl)/PV-1e-9));if(slp>SLMAX)return null;const tpp=TPMIN.map((x,i)=>Math.max(x,(i+2)*slp));
  return{sl:+(en-d*slp*PV).toFixed(2),tp:+(en+d*tpp[2]*PV).toFixed(2),tps:tpp.map(x=>+(en+d*x*PV).toFixed(2)),pip:{pv:PV,slp,tpp}}}
+const PLM={scalp:15,intra:40},NEAR=.3;
+function mkr(r,live,M,now){r.t=now;r.ct=M[M.length-1].e;r.px0=live;r.hit=0;const dn=r.en-live;if(Math.abs(dn)<=NEAR){r.ot=(r.d>0?'BUY':'SELL')+' (market)';r.st='open';r.ft=now}else{r.ot=(r.d>0?'BUY ':'SELL ')+((r.d>0)===(dn<0)?'LIMIT':'STOP');r.st='pend'}return r}
 function fin(s,et){s.st='tp';s.et=et;s.pp=s.pip.tpp[s.hit-1];s.rs=s.pp/s.pip.slp}
-function track(M,live,now,c,s){if(s.st!=='open'&&s.st!=='pend')return;const rk=Math.abs(s.en-s.sl)||1;s.hit=s.hit||0;
+function track(M,live,now,c,s){if(s.st!=='open'&&s.st!=='pend')return;const rk=Math.abs(s.en-s.sl)||1,dn=s.ot?(s.ot==='BUY LIMIT'||s.ot==='SELL STOP'):s.d>0,t1=s.tps[0];s.hit=s.hit||0;
  for(const k of M){if(k.t<=s.ct)continue;if(k.e>(s.st==='pend'?s.t:(s.ft||s.t))+c.exp)break;
-  if(s.st==='pend'){if(!(s.d>0?k.l<=s.en:k.h>=s.en))continue;s.st='open';s.ft=k.e}
+  if(s.st==='pend'){if(!(dn?k.l<=s.en:k.h>=s.en)){if((s.d>0?k.h>=t1:k.l<=t1)||(s.d>0?k.l<=s.sl:k.h>=s.sl)){s.st='cx';s.et=k.e;s.rs=0;break}continue}s.st='open';s.ft=k.e}
   const stop=s.hit?s.en:s.sl;
   if(s.d>0?k.l<=stop:k.h>=stop){if(s.hit)fin(s,k.e);else{s.st='sl';s.et=k.e;s.rs=-1;s.pp=-s.pip.slp}break}
   for(let j=s.hit;j<3;j++){if(s.d>0?k.h>=s.tps[j]:k.l<=s.tps[j])s.hit=j+1;else break}
@@ -37,13 +39,14 @@ function analyze(y,D,now,SG){const c=CF[y],H=D[c.bi].filter(x=>x.e<now),M=D[c.ei
   if(bias>0&&!L.a&&k.l<=L.p+tol&&k.l>=L.p-1.5*aE&&k.c>L.p&&k.c>k.o)sl=Math.min(k.l,L.p)-.3*aE;
   else if(bias<0&&L.a&&k.h>=L.p-tol&&k.h<=L.p+1.5*aE&&k.c<L.p&&k.c<k.o)sl=Math.max(k.h,L.p)+.3*aE;else continue;
   if(SG.some(s=>s.y===y&&s.d===bias&&s.k!=='plan'&&Math.abs(s.lv-L.p)<aE&&now-s.t<c.exp/2))continue;
+  if(SG.some(q=>q.k==='plan'&&q.y===y&&q.d===bias&&Math.abs(q.lv-L.p)<aE&&q.st!=='nf'&&q.st!=='cx'&&now-q.t<c.exp))continue;
   const T=tg(en,bias,sl);if(!T)continue;
-  SG.push({k:'sig',y,rr:c.rr,t:k.e,ct:k.e,d:bias,en:+en.toFixed(2),...T,lv:+L.p.toFixed(2),st:'open',hit:0});done=true;break}}
+  SG.push(mkr({k:'sig',y,rr:c.rr,d:bias,en:+en.toFixed(2),...T,lv:+L.p.toFixed(2)},live,M,now));done=true;break}}
  const ah=atr(H,14),sp=lv.filter(l=>!l.a&&l.p<live).sort((a,b)=>b.p-a.p)[0],rs=lv.filter(l=>l.a&&l.p>live).sort((a,b)=>a.p-b.p)[0],plans=[];
  if(sp&&bias>=0){const T=tg(sp.p,1,sp.p-.6*ah);if(T)plans.push({d:1,en:+sp.p.toFixed(2),...T})}
  if(rs&&bias<=0){const T=tg(rs.p,-1,rs.p+.6*ah);if(T)plans.push({d:-1,en:+rs.p.toFixed(2),...T})}
- for(const p of plans){if(SG.some(q=>q.k==='plan'&&q.y===y&&q.d===p.d&&Math.abs(q.lv-p.en)<aE&&(q.st==='pend'||q.st==='open'||now-q.t<c.exp)))continue;
-  SG.push({k:'plan',y,rr:c.rr,t:now,ct:M[M.length-1].e,...p,lv:p.en,st:'pend',hit:0})}
+ for(const p of plans){if(Math.abs(p.en-live)>PLM[y])continue;if(SG.some(q=>q.k==='plan'&&q.y===y&&q.d===p.d&&Math.abs(q.lv-p.en)<aE&&(q.st==='pend'||q.st==='open'||now-q.t<c.exp)))continue;
+  SG.push(mkr({k:'plan',y,rr:c.rr,...p,lv:p.en},live,M,now))}
  return{bias,plans,sup:sp&&+sp.p.toFixed(2),res:rs&&+rs.p.toFixed(2)}}
 const db=fs.existsSync(FILE)?JSON.parse(fs.readFileSync(FILE,'utf8')):{signals:[]};db.signals=db.signals||[];
 const before=JSON.stringify(db.signals),{src,D}=await load(),now=Date.now(),S={};
