@@ -2,7 +2,7 @@
 // Riwayat di data/signals.json hanya DITAMBAH dan DIPERBARUI statusnya, tidak pernah dihapus.
 import fs from 'node:fs';
 const FILE='data/signals.json',PV=0.1,SLMIN=50,TPMIN=[100,150,200],SLMAX=150; // 1 pip = $0,10 = 10 poin
-const CF={scalp:{bi:1,ei:0,exp:72e5,rr:1.5},intra:{bi:2,ei:1,exp:864e5,rr:2}};
+const CF={scalp:{bi:1,ei:0,exp:72e5,rr:1.5},intra:{bi:2,ei:1,exp:864e5,rr:2},smc:{bi:2,ei:1,exp:864e5,rr:2}};
 const TFS=['5m','15m','1h'],SEC={'5m':300,'15m':900,'1h':3600};
 const J=async u=>{const r=await fetch(u,{headers:{'user-agent':'zhang-signal/1.0'}});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
 const nm=(rows,sec,m)=>rows.map(m).map(x=>({t:x[0]*1000,o:+x[1],h:+x[2],l:+x[3],c:+x[4],e:x[0]*1000+sec*1000-1}));
@@ -31,9 +31,39 @@ function track(M,live,now,c,s){if(s.st!=='open'&&s.st!=='pend')return;const rk=M
  if(s.st==='pend'&&now-s.t>c.exp){s.st='nf';s.et=s.t+c.exp;s.rs=0}
  else if(s.st==='open'&&now-(s.ft||s.t)>c.exp){const ex=(s.ft||s.t)+c.exp;
   if(s.hit)fin(s,ex);else{const pk=M.find(k=>k.e>=ex),px=pk?pk.c:live;s.st='exp';s.et=ex;s.pp=Math.round(s.d*(px-s.en)/PV);s.rs=Math.round(s.pp/s.pip.slp*10)/10}}}
+/*SMC-START*/
+function smcSetups(H,M,now){
+ var out={bias:0,eq:null,list:[]};if(H.length<60||M.length<80)return out;
+ function pv(a,d){var hi=[],lo=[];for(var i=d;i<a.length-d;i++){var h=true,l=true;for(var j=1;j<=d;j++){if(!(a[i].h>a[i-j].h&&a[i].h>=a[i+j].h))h=false;if(!(a[i].l<a[i-j].l&&a[i].l<=a[i+j].l))l=false}if(h)hi.push({i:i,p:a[i].h});if(l)lo.push({i:i,p:a[i].l})}return{hi:hi,lo:lo}}
+ var ph=pv(H,2),b=0;
+ if(ph.hi.length>1&&ph.lo.length>1){var h1=ph.hi[ph.hi.length-1].p,h0=ph.hi[ph.hi.length-2].p,l1=ph.lo[ph.lo.length-1].p,l0=ph.lo[ph.lo.length-2].p;b=(h1>h0&&l1>l0)?1:(h1<h0&&l1<l0)?-1:0}
+ var rg=H.slice(-48),hi=-1e9,lo=1e9;rg.forEach(function(x){if(x.h>hi)hi=x.h;if(x.l<lo)lo=x.l});out.bias=b;out.eq=(hi+lo)/2;
+ var n=M.length,aE=0,pm=pv(M,3);for(var t=n-14;t<n;t++)aE+=Math.max(M[t].h-M[t].l,Math.abs(M[t].h-M[t-1].c),Math.abs(M[t].l-M[t-1].c));aE/=14;
+ [1,-1].forEach(function(d){
+  if(d===-b)return;var piv=d>0?pm.lo:pm.hi,got=false;
+  for(var q=piv.length-1;q>=0&&!got;q--){var P=piv[q];if(P.i<n-70)break;
+   var s=-1;for(var j=P.i+1;j<n-1;j++){var swp=d>0?M[j].l<P.p:M[j].h>P.p;if(swp){var back=d>0?(M[j].c>P.p||(M[j+1]&&M[j+1].c>P.p)):(M[j].c<P.p||(M[j+1]&&M[j+1].c<P.p));if(back)s=j;break}}
+   if(s<0||s<n-32)continue;
+   var lh=d>0?-1e9:1e9;for(var u=P.i;u<=s;u++){if(d>0){if(M[u].h>lh)lh=M[u].h}else if(M[u].l<lh)lh=M[u].l}
+   var m=-1;for(var v=s+1;v<=Math.min(s+10,n-1);v++){if(d>0?M[v].c>lh:M[v].c<lh){if(Math.abs(M[v].c-M[v].o)>=.6*aE){m=v}break}}
+   if(m<0)continue;
+   var z=null,zl=0,zh=0,kf=-1;
+   for(var k=s+1;k<=m;k++){if(k+1>n-1)break;if(d>0?M[k+1].l>M[k-1].h:M[k+1].h<M[k-1].l){z='FVG';zl=d>0?M[k-1].h:M[k+1].h;zh=d>0?M[k+1].l:M[k-1].l;kf=k+1;break}}
+   if(!z){for(var o=m-1;o>=s;o--){if(d>0?M[o].c<M[o].o:M[o].c>M[o].o){z='OB';zl=M[o].l;zh=M[o].h;kf=m;break}}}
+   if(!z)continue;
+   var en=(zl+zh)/2,mit=false;for(var w=Math.max(m,kf)+1;w<n;w++){if(d>0?M[w].l<=en:M[w].h>=en){mit=true;break}}
+   if(mit)continue;
+   if(d>0?en>out.eq:en<out.eq)continue;
+   var ex=d>0?Math.min(M[s].l,M[s+1]?M[s+1].l:M[s].l):Math.max(M[s].h,M[s+1]?M[s+1].h:M[s].h),hr=new Date(M[m].e).getUTCHours();
+   out.list.push({d:d,en:en,ex:ex,lv:P.p,z:z,zl:zl,zh:zh,kz:(hr>=6&&hr<10)?'London':(hr>=11&&hr<15)?'New York':(hr>=23||hr<3)?'Asia':'',key:d+'|'+Math.round(P.p*10)+'|'+M[s].t,mt:M[m].e});got=true}});
+ return out}
+/*SMC-END*/
 function analyze(y,D,now,SG){const c=CF[y],H=D[c.bi].filter(x=>x.e<now),M=D[c.ei].filter(x=>x.e<now),live=D[0][D[0].length-1].c,
  cl=H.map(x=>x.c),e50=ema(cl,50),e200=ema(cl,200),n=cl.length-1,bias=(e50[n]>e200[n]&&cl[n]>e200[n])?1:(e50[n]<e200[n]&&cl[n]<e200[n])?-1:0,lv=levels(H),aE=atr(M,14),tol=.25*aE;
  SG.filter(s=>s.y===y).forEach(s=>track(M,live,now,c,s));
+ if(y==='smc'){const S=smcSetups(H,M,now);for(const x of S.list){if(Math.abs(x.en-live)>PLM.intra)continue;if(SG.some(q=>q.y===y&&q.key===x.key))continue;const sl0=x.d>0?x.ex-.3*aE:x.ex+.3*aE,T=tg(x.en,x.d,sl0);if(!T)continue;
+  SG.push(mkr({k:'smc',y,key:x.key,rr:c.rr,d:x.d,en:+x.en.toFixed(2),...T,lv:+x.lv.toFixed(2),smc:{z:x.z,zl:+x.zl.toFixed(2),zh:+x.zh.toFixed(2),kz:x.kz}},live,M,now))}
+  return{bias:S.bias,plans:[],eq:S.eq}}
  let done=false;
  if(bias)for(const k of [M[M.length-2],M[M.length-1]]){if(!k||done)break;for(const L of lv){const en=k.c;let sl;
   if(bias>0&&!L.a&&k.l<=L.p+tol&&k.l>=L.p-1.5*aE&&k.c>L.p&&k.c>k.o)sl=Math.min(k.l,L.p)-.3*aE;
